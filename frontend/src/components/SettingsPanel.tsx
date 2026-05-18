@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Bell, Cloud, Download, FolderOpen, HardDrive, Loader2, Moon, Sun, Monitor, Power, RefreshCw, User } from 'lucide-react'
+import { Bell, Cloud, Download, FolderOpen, Footprints, HardDrive, Loader2, Moon, Sun, Monitor, Power, RefreshCw, User } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -215,6 +215,40 @@ export function SettingsPanel({ settings, onSettingsChange }: Props) {
               </button>
             ))}
           </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2"><Footprints className="h-5 w-5" /> Беговая дорожка</CardTitle>
+          <CardDescription>Как считается время и калории с дорожки</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="inline-flex rounded-md border border-input p-1 bg-muted">
+            {([
+              { v: 'auto', l: 'Автоматически', d: 'Сессия записывается по данным с дорожки через Bluetooth' },
+              { v: 'manual', l: 'Вручную', d: 'Старт / Стоп нажимаются в приложении самостоятельно' },
+            ] as const).map((opt) => {
+              const current = (settings.treadmillTrackingMode || 'auto') === opt.v
+              return (
+                <button
+                  key={opt.v}
+                  onClick={() => persist({ ...settings, treadmillTrackingMode: opt.v } as models.Settings)}
+                  className={`px-3 py-1.5 text-sm rounded transition-colors ${
+                    current ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                  title={opt.d}
+                >
+                  {opt.l}
+                </button>
+              )
+            })}
+          </div>
+          <p className="text-xs text-muted-foreground mt-2">
+            {(settings.treadmillTrackingMode || 'auto') === 'auto'
+              ? 'Сессия записывается по данным с дорожки через Bluetooth. На вкладке «День» — только просмотр истории.'
+              : 'На вкладке «День» используется ручной Старт / Стоп. Bluetooth-данные не пишутся в БД.'}
+          </p>
         </CardContent>
       </Card>
 

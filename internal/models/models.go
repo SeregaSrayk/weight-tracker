@@ -48,6 +48,12 @@ type Settings struct {
 	SyncEnabled         bool   `json:"syncEnabled"`
 	SyncIntervalSeconds int    `json:"syncIntervalSeconds"`
 	LastFolderSyncAt    int64  `json:"lastFolderSyncAt"`
+
+	// TreadmillTrackingMode: "auto" (default) or "manual". In auto mode the
+	// app records sessions from the BLE data stream; in manual mode the
+	// DailyPanel's Start/Stop UI is shown and the BLE auto-recorder is a
+	// no-op.
+	TreadmillTrackingMode string `json:"treadmillTrackingMode"`
 }
 
 type FolderSyncResult struct {
@@ -72,11 +78,12 @@ type DailyLog struct {
 }
 
 type TreadmillSession struct {
-	ID       int64   `json:"id"`
-	Date     int64   `json:"date"`
-	StartAt  int64   `json:"startAt"`
-	EndAt    int64   `json:"endAt"`
-	Seconds  int     `json:"seconds"`
-	SpeedKmh float64 `json:"speedKmh"`
-	Active   bool    `json:"active"`
+	ID        int64   `json:"id"`
+	Date      int64   `json:"date"`
+	StartAt   int64   `json:"startAt"`
+	EndAt     int64   `json:"endAt"`
+	Seconds   int     `json:"seconds"`
+	SpeedKmh  float64 `json:"speedKmh"`
+	DistanceM int     `json:"distanceM"`
+	Active    bool    `json:"active"`
 }

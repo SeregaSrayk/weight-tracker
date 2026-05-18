@@ -3,6 +3,7 @@
 import {models} from '../models';
 import {context} from '../models';
 import {options} from '../models';
+import {app} from '../models';
 
 export function AddMeasurement(arg1:models.MeasurementInput):Promise<models.Measurement>;
 
@@ -71,6 +72,16 @@ export function Startup(arg1:context.Context):Promise<void>;
 export function StopTreadmill():Promise<models.TreadmillSession>;
 
 export function TestNotification():Promise<void>;
+
+export function TreadmillBLEConnect(arg1:string):Promise<void>;
+
+export function TreadmillBLEDisconnect():Promise<void>;
+
+export function TreadmillBLEForget():Promise<void>;
+
+export function TreadmillBLEScan():Promise<Array<app.TreadmillBLEDevice>>;
+
+export function TreadmillBLESnapshotNow():Promise<app.TreadmillBLESnapshot>;
 
 export function UpdateMeasurement(arg1:number,arg2:models.MeasurementInput):Promise<models.Measurement>;
 

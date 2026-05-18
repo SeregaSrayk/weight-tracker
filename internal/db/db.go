@@ -85,6 +85,9 @@ func Open(path string) (*sql.DB, error) {
 	if err := addColumnIfMissing(conn, "treadmill_sessions", "speed_kmh", "REAL NOT NULL DEFAULT 0"); err != nil {
 		return nil, err
 	}
+	if err := addColumnIfMissing(conn, "treadmill_sessions", "distance_m", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return nil, err
+	}
 	return conn, nil
 }
 
@@ -323,6 +326,12 @@ func getSetting(conn *sql.DB, key, def string) string {
 	return v
 }
 
+// GetSetting is the exported counterpart of getSetting — single-key read
+// from the settings table, returning def if the row is missing or unreadable.
+func GetSetting(conn *sql.DB, key, def string) string {
+	return getSetting(conn, key, def)
+}
+
 // SetSetting upserts a single string key into the settings table.
 func SetSetting(conn *sql.DB, key, value string) error {
 	_, err := conn.Exec(
@@ -350,6 +359,7 @@ func GetSettings(conn *sql.DB) models.Settings {
 	s.SyncEnabled = getSetting(conn, "syncEnabled", "0") == "1"
 	s.SyncIntervalSeconds = atoiOr(getSetting(conn, "syncIntervalSeconds", "30"), 30)
 	s.LastFolderSyncAt = atoi64Or(getSetting(conn, "lastFolderSyncAt", "0"), 0)
+	s.TreadmillTrackingMode = getSetting(conn, "treadmillTrackingMode", "auto")
 	return s
 }
 
@@ -373,6 +383,7 @@ func SaveSettings(conn *sql.DB, s models.Settings) error {
 		{"syncEnabled", boolToStr(s.SyncEnabled)},
 		{"syncIntervalSeconds", strconv.Itoa(s.SyncIntervalSeconds)},
 		{"lastFolderSyncAt", strconv.FormatInt(s.LastFolderSyncAt, 10)},
+		{"treadmillTrackingMode", normalizeTrackingMode(s.TreadmillTrackingMode)},
 	}
 	tx, err := conn.Begin()
 	if err != nil {
@@ -400,6 +411,13 @@ func boolToStr(b bool) string {
 		return "1"
 	}
 	return "0"
+}
+
+func normalizeTrackingMode(s string) string {
+	if s == "manual" {
+		return "manual"
+	}
+	return "auto"
 }
 
 func atoiOr(s string, def int) int {

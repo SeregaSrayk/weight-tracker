@@ -95,9 +95,9 @@ func GetActiveTreadmill(conn *sql.DB) (models.TreadmillSession, bool, error) {
 	var s models.TreadmillSession
 	var endAt sql.NullInt64
 	err := conn.QueryRow(
-		`SELECT id, date, start_at, end_at, seconds, speed_kmh FROM treadmill_sessions
+		`SELECT id, date, start_at, end_at, seconds, speed_kmh, distance_m FROM treadmill_sessions
 		 WHERE end_at IS NULL ORDER BY start_at DESC LIMIT 1`,
-	).Scan(&s.ID, &s.Date, &s.StartAt, &endAt, &s.Seconds, &s.SpeedKmh)
+	).Scan(&s.ID, &s.Date, &s.StartAt, &endAt, &s.Seconds, &s.SpeedKmh, &s.DistanceM)
 	if errors.Is(err, sql.ErrNoRows) {
 		return models.TreadmillSession{}, false, nil
 	}
@@ -142,7 +142,34 @@ func UpdateTreadmillSpeed(conn *sql.DB, id int64, speedKmh float64) error {
 	return err
 }
 
+// UpdateTreadmillProgress is used by the BLE auto-recorder: it pushes the
+// current speed and the running distance into an active session so the row
+// reflects reality while the user is still on the belt. seconds isn't
+// touched here — it's recomputed from start_at on Stop.
+func UpdateTreadmillProgress(conn *sql.DB, id int64, speedKmh float64, distanceM int) error {
+	if speedKmh < 0 {
+		speedKmh = 0
+	}
+	if distanceM < 0 {
+		distanceM = 0
+	}
+	_, err := conn.Exec(
+		`UPDATE treadmill_sessions SET speed_kmh = ?, distance_m = ? WHERE id = ?`,
+		speedKmh, distanceM, id,
+	)
+	return err
+}
+
 func StopTreadmill(conn *sql.DB) (models.TreadmillSession, error) {
+	return StopTreadmillAt(conn, time.Now().Unix())
+}
+
+// StopTreadmillAt closes the active session using a supplied end_at
+// timestamp instead of "now". Used by the BLE auto-recorder: when the
+// silence watchdog notices the belt has stopped, the *real* end-of-session
+// is the moment of the last non-zero data frame, not when the watchdog
+// woke up (which is 30s later).
+func StopTreadmillAt(conn *sql.DB, endAt int64) (models.TreadmillSession, error) {
 	active, ok, err := GetActiveTreadmill(conn)
 	if err != nil {
 		return models.TreadmillSession{}, err
@@ -150,8 +177,10 @@ func StopTreadmill(conn *sql.DB) (models.TreadmillSession, error) {
 	if !ok {
 		return models.TreadmillSession{}, errors.New("нет активной сессии")
 	}
-	end := time.Now().Unix()
-	seconds := end - active.StartAt
+	if endAt < active.StartAt {
+		endAt = active.StartAt
+	}
+	seconds := endAt - active.StartAt
 	if seconds < 0 {
 		seconds = 0
 	}
@@ -162,7 +191,7 @@ func StopTreadmill(conn *sql.DB) (models.TreadmillSession, error) {
 	defer tx.Rollback()
 	if _, err := tx.Exec(
 		`UPDATE treadmill_sessions SET end_at = ?, seconds = ? WHERE id = ?`,
-		end, seconds, active.ID,
+		endAt, seconds, active.ID,
 	); err != nil {
 		return models.TreadmillSession{}, err
 	}
@@ -174,13 +203,13 @@ func StopTreadmill(conn *sql.DB) (models.TreadmillSession, error) {
 	}
 	return models.TreadmillSession{
 		ID: active.ID, Date: active.Date, StartAt: active.StartAt,
-		EndAt: end, Seconds: int(seconds), Active: false,
+		EndAt: endAt, Seconds: int(seconds), Active: false,
 	}, nil
 }
 
 func ListTreadmillSessions(conn *sql.DB, date int64) ([]models.TreadmillSession, error) {
 	rows, err := conn.Query(
-		`SELECT id, date, start_at, end_at, seconds, speed_kmh FROM treadmill_sessions
+		`SELECT id, date, start_at, end_at, seconds, speed_kmh, distance_m FROM treadmill_sessions
 		 WHERE date = ? ORDER BY start_at ASC`, date,
 	)
 	if err != nil {
@@ -191,7 +220,7 @@ func ListTreadmillSessions(conn *sql.DB, date int64) ([]models.TreadmillSession,
 	for rows.Next() {
 		var s models.TreadmillSession
 		var endAt sql.NullInt64
-		if err := rows.Scan(&s.ID, &s.Date, &s.StartAt, &endAt, &s.Seconds, &s.SpeedKmh); err != nil {
+		if err := rows.Scan(&s.ID, &s.Date, &s.StartAt, &endAt, &s.Seconds, &s.SpeedKmh, &s.DistanceM); err != nil {
 			return nil, err
 		}
 		if endAt.Valid {
@@ -206,7 +235,7 @@ func ListTreadmillSessions(conn *sql.DB, date int64) ([]models.TreadmillSession,
 
 func ListTreadmillSessionsRange(conn *sql.DB, from, to int64) ([]models.TreadmillSession, error) {
 	rows, err := conn.Query(
-		`SELECT id, date, start_at, end_at, seconds, speed_kmh FROM treadmill_sessions
+		`SELECT id, date, start_at, end_at, seconds, speed_kmh, distance_m FROM treadmill_sessions
 		 WHERE date >= ? AND date <= ? AND end_at IS NOT NULL
 		 ORDER BY date ASC, start_at ASC`, from, to,
 	)
@@ -218,7 +247,7 @@ func ListTreadmillSessionsRange(conn *sql.DB, from, to int64) ([]models.Treadmil
 	for rows.Next() {
 		var s models.TreadmillSession
 		var endAt sql.NullInt64
-		if err := rows.Scan(&s.ID, &s.Date, &s.StartAt, &endAt, &s.Seconds, &s.SpeedKmh); err != nil {
+		if err := rows.Scan(&s.ID, &s.Date, &s.StartAt, &endAt, &s.Seconds, &s.SpeedKmh, &s.DistanceM); err != nil {
 			return nil, err
 		}
 		if endAt.Valid {

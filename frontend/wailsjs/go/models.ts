@@ -1,3 +1,52 @@
+export namespace app {
+	
+	export class TreadmillBLEDevice {
+	    address: string;
+	    name: string;
+	    rssi: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TreadmillBLEDevice(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.address = source["address"];
+	        this.name = source["name"];
+	        this.rssi = source["rssi"];
+	    }
+	}
+	export class TreadmillBLESnapshot {
+	    state: string;
+	    deviceAddress: string;
+	    hasData: boolean;
+	    instantSpeed: number;
+	    totalDistance: number;
+	    elapsedSeconds: number;
+	    recording: boolean;
+	    sessionId: number;
+	    sessionSeconds: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TreadmillBLESnapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.deviceAddress = source["deviceAddress"];
+	        this.hasData = source["hasData"];
+	        this.instantSpeed = source["instantSpeed"];
+	        this.totalDistance = source["totalDistance"];
+	        this.elapsedSeconds = source["elapsedSeconds"];
+	        this.recording = source["recording"];
+	        this.sessionId = source["sessionId"];
+	        this.sessionSeconds = source["sessionSeconds"];
+	    }
+	}
+
+}
+
 export namespace models {
 	
 	export class AppPaths {
@@ -148,6 +197,7 @@ export namespace models {
 	    syncEnabled: boolean;
 	    syncIntervalSeconds: number;
 	    lastFolderSyncAt: number;
+	    treadmillTrackingMode: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -170,6 +220,7 @@ export namespace models {
 	        this.syncEnabled = source["syncEnabled"];
 	        this.syncIntervalSeconds = source["syncIntervalSeconds"];
 	        this.lastFolderSyncAt = source["lastFolderSyncAt"];
+	        this.treadmillTrackingMode = source["treadmillTrackingMode"];
 	    }
 	}
 	export class TreadmillSession {
@@ -179,6 +230,7 @@ export namespace models {
 	    endAt: number;
 	    seconds: number;
 	    speedKmh: number;
+	    distanceM: number;
 	    active: boolean;
 	
 	    static createFrom(source: any = {}) {
@@ -193,6 +245,7 @@ export namespace models {
 	        this.endAt = source["endAt"];
 	        this.seconds = source["seconds"];
 	        this.speedKmh = source["speedKmh"];
+	        this.distanceM = source["distanceM"];
 	        this.active = source["active"];
 	    }
 	}

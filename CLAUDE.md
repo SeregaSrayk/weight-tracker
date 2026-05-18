@@ -10,6 +10,7 @@ Desktop app для трекинга похудения: вес, фото, гра
 - **UI**: Tailwind CSS 3 + shadcn/ui-подобные компоненты (написаны вручную в `frontend/src/components/ui/`), Recharts, lucide-react, react-day-picker
 - **System tray**: `fyne.io/systray` (pure Go на Windows)
 - **Notifications**: `git.sr.ht/~jackmordaunt/go-toast/v2` (Windows toasts)
+- **BLE / FTMS**: `tinygo.org/x/bluetooth` (pure Go на Windows через WinRT — CGO не нужно, exe остаётся самодостаточным). Используется для интеграции с беговой дорожкой по стандарту FTMS.
 
 ## Layout
 
@@ -33,6 +34,7 @@ weight-tracker/
 │   ├── notify/               обёртка над go-toast/v2
 │   ├── paths/                %APPDATA%/WeightTracker/{db, photos/}
 │   ├── photos/               сохранение/удаление фото + HTTP handler /photos/<name>
+│   ├── treadmill/            BLE-клиент для дорожек со стандартом FTMS (см. отдельный раздел)
 │   └── tray/                 systray.Run + меню Открыть/Выход
 ├── frontend/
 │   ├── src/
@@ -167,6 +169,122 @@ treadmill_sessions    -- отдельные сессии беговой доро
 | lastReminderAt, lastBackupAt, lastFolderSyncAt | settings table (unix) | 0            |
 
 Background-задачи (`backgroundChecks`): через 2 сек после старта проверяет, не пора ли напомнить или сделать авто-бэкап. `folderSyncLoop` параллельно пуллит папку синка.
+
+## Treadmill — управление беговой дорожкой (FTMS)
+
+Пакет `internal/treadmill/` — BLE-клиент для дорожек, вещающих стандартный
+**FTMS** (Fitness Machine Service, UUID `0x1826`). Используется тестовая
+модель Orlauf Owl (BLE-имя `YPTM5c8720`, чипсет YPT) — у неё на консоли
+полный набор стандартных характеристик включая Control Point, поэтому
+проверки в этом пакете максимально привязаны к спецификации, без OEM-хаков.
+
+Пакет полностью независим от Wails и `*app.App`: это чистый Go-модуль с
+коллбэками. Все Wails-методы и UI пишутся в `internal/app/`, поверх него.
+
+### Что умеет
+
+**Lifecycle:**
+
+| Метод | Делает |
+|---|---|
+| `New() *Client` | создать клиента (адаптер — `bluetooth.DefaultAdapter`) |
+| `Enable() error` | разбудить BLE-адаптер (на Windows инициализирует WinRT) |
+| `Scan(ctx, duration) ([]Device, error)` | вернуть устройства, advertising-щие FTMS |
+| `Connect(ctx, address) error` | GATT-сессия, discover, подписки, чтение Feature/SpeedRange |
+| `Disconnect() error` | закрыть сессию |
+| `State() ConnState` | `disconnected → scanning → connecting → connected → controlled` |
+
+**Подписки (коллбэки на BLE-горутине, держать короткими):**
+
+- `OnData(func(Data))` — каждый кадр `0x2ACD`: скорость, дистанция, время, калории, темп, ЧСС, MET (поля с `Has*` флагами).
+- `OnStatus(func(Status))` — события `0x2ADA`: старт пользователем, стоп, изменение целевой скорости/времени/дистанции.
+- `OnTrainingStatus(func(TrainingStatus))` — `0x2AD3`: warming up / idle / cool down / interval / ...
+- `OnStateChange(func(ConnState))` — для драйва UI-индикатора подключения.
+
+**Capabilities (валидно после Connect):**
+
+- `Feature() Feature` — типизированная битмаска из `0x2ACC`: что дорожка поддерживает (Average Speed, Inclination, Speed Target Setting, Targeted Distance, …).
+- `SpeedRange() SpeedRange` — `{Min, Max, Increment}` в км/ч из `0x2AD4`.
+
+**Управление (требует предварительного `RequestControl`):**
+
+| Метод | Op | Зависит от Feature |
+|---|---|---|
+| `RequestControl(ctx)` | `0x00` | всегда |
+| `Reset(ctx)` | `0x01` | всегда |
+| `SetTargetSpeed(ctx, kmh)` | `0x02` | `SpeedTargetSettingSupported` |
+| `Start(ctx)` | `0x07` | всегда |
+| `Stop(ctx)` / `Pause(ctx)` | `0x08` | всегда |
+| `SetTargetDistance(ctx, meters)` | `0x0B` | `TargetedDistanceSupported` |
+| `SetTargetTime(ctx, seconds)` | `0x0C` | `TargetedTrainingTimeSupported` |
+
+Каждая команда пишет в Control Point `0x2AD9` и **синхронно ждёт INDICATE-ответ** (таймаут 3 с). Возврат `nil` означает `ControlResult == ResultSuccess`. Любой другой код спека (`InvalidParameter`, `ControlNotPermitted`, …) превращается в `error` с человекочитаемым текстом.
+
+**Программа тренировки:**
+
+```go
+client.RunProgram(ctx, []treadmill.Segment{
+    {SpeedKmh: 4.0, Duration: 5 * time.Minute},  // разминка
+    {SpeedKmh: 6.0, Duration: 20 * time.Minute}, // основная часть
+    {SpeedKmh: 4.0, Duration: 5 * time.Minute},  // заминка
+})
+```
+
+Простой последовательный раннер: на каждом шаге зовёт `SetTargetSpeed` и ждёт `Duration`. Отмена через `ctx` — программа прерывается, но дорожку **не останавливает** (это решение app-слоя; иногда пользователь хочет дальше бежать вручную). Если нужен авто-стоп после программы — вызвать `Stop` руками.
+
+### Парсеры (frames.go)
+
+Все низкоуровневые парсеры (`parseTreadmillData`, `parseStatus`, `parseFeature`, …) — приватные функции, покрытые юнит-тестами на синтетических кадрах (`frames_test.go`). Гочи спеки уже учтены:
+
+- В Treadmill Data **бит 0 флагов инвертирован**: `0` = Instantaneous Speed присутствует, `1` = отсутствует (More Data). Каждый второй разработчик ошибается на этом.
+- Total Distance — `uint24` little-endian, не `uint32` и не `uint16`.
+- Energy — три поля подряд: `uint16` total + `uint16` per_hour + `uint8` per_minute.
+- Feature — две битмаски по 4 байта: Fitness Machine Features и Target Setting Features (читать обе).
+
+### Как использовать из `*app.App`
+
+Шаблон интеграции (не реализовано, для будущей feature):
+
+```go
+type App struct {
+    // ... существующие поля
+    treadmill *treadmill.Client
+}
+
+func (a *App) Startup(ctx context.Context) {
+    // ... существующая инициализация
+    a.treadmill = treadmill.New()
+    _ = a.treadmill.Enable() // не падать если BLE недоступен
+    a.treadmill.OnData(a.onTreadmillData)        // писать в treadmill_sessions
+    a.treadmill.OnStateChange(a.onTreadmillState) // эмитить событие во фронт
+}
+
+// Wails-методы — простые обёртки, фронт зовёт через wailsjs/go/main/App
+func (a *App) TreadmillScan() ([]treadmill.Device, error) { ... }
+func (a *App) TreadmillConnect(address string) error      { ... }
+func (a *App) TreadmillStart() error                       { ... }
+func (a *App) TreadmillStop() error                        { ... }
+func (a *App) TreadmillSetSpeed(kmh float64) error         { ... }
+func (a *App) TreadmillRunProgram(segs []treadmill.Segment) error { ... }
+```
+
+После добавления методов — `wails generate module`, и они появятся в `frontend/wailsjs/go/main/App.d.ts`.
+
+**Авто-запись сессии** (минимальная feature): в `OnData` коллбэке — если скорость > 0 и нет открытой сессии, создать строку в `treadmill_sessions` (`start_at = now`); обновлять `seconds` и итоговую скорость по последним пакетам; если скорость = 0 более 30 с — закрыть `end_at`. Для дистанции стоит добавить колонку `distance_m` в `treadmill_sessions` (опционально, миграцией через `addColumnIfMissing`).
+
+### Гочи модуля
+
+- **`Enable()` может молча залогировать, что адаптера нет** — это нормально на машине без BLE. Не валите Startup, просто оставляйте `treadmill.State() == StateDisconnected`.
+- **`Scan` фильтрует по advertising-у service UUID**. Некоторые дорожки advertising-ят только короткое имя без UUID — тогда они не попадут в результат. На Orlauf Owl проверено: advertising включает `0x1826`. Если в будущем будет другая модель и фильтрация лишняя — убрать `HasServiceUUID` проверку.
+- **Connect не делает auto-reconnect**. Если нужна устойчивость к разрывам — обернуть в горутину на app-слое (`for { Connect; <-disconnect; sleep }`).
+- **Control Point write блокирующий**. Не звать из коллбэков (`OnData/OnStatus`) — будет deadlock, потому что коллбэк держится той же BLE-горутиной. Если нужно отреагировать на событие командой — запустить горутину.
+- **Тестировать без устройства можно**: парсеры покрыты `frames_test.go`. BLE-слой проверяется только с реальной дорожкой (или симулятором типа GATTacker / nRF Connect в advertising mode).
+
+### Зависимости
+
+`tinygo.org/x/bluetooth` на Windows завязан на `github.com/saltosystems/winrt-go` — **pure Go, без CGO**. Это сохраняет ключевое инвариант проекта: exe собирается одной командой `wails build` без MinGW и тащится в одном файле.
+
+Не подтаскивать `github.com/go-ble/ble` или `tinygo.org/x/bluetooth` ветки с CGO-зависимыми бэкендами (BlueZ на Linux, CoreBluetooth на macOS) — Windows-only сборка проекта в этом не нуждается.
 
 ## Гочи / на что не наступать
 

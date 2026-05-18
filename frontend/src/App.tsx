@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { LineChart as LineIcon, ListChecks, Images, Settings as SettingsIcon, Plus, Loader2, Activity, CalendarDays, Flame } from 'lucide-react'
+import { LineChart as LineIcon, ListChecks, Images, Settings as SettingsIcon, Plus, Loader2, Activity, CalendarDays, Flame, Footprints } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -20,6 +20,7 @@ import { MeasurementForm, type MeasurementDraft } from '@/components/Measurement
 import { MeasurementsTable } from '@/components/MeasurementsTable'
 import { PhotosGallery } from '@/components/PhotosGallery'
 import { SettingsPanel } from '@/components/SettingsPanel'
+import { TreadmillBLEPanel } from '@/components/TreadmillBLEPanel'
 import { WeightChart } from '@/components/WeightChart'
 import { applyTheme, watchSystemTheme, type Theme } from '@/lib/theme'
 import { fmtDate, fmtDelta, fmtWeight, pluralRu, todayUnix } from '@/lib/format'
@@ -229,6 +230,7 @@ export default function App() {
           <TabsList>
             <TabsTrigger value="dashboard"><LineIcon className="h-4 w-4 mr-1.5" />Дашборд</TabsTrigger>
             <TabsTrigger value="day"><CalendarDays className="h-4 w-4 mr-1.5" />День</TabsTrigger>
+            <TabsTrigger value="treadmill"><Footprints className="h-4 w-4 mr-1.5" />Дорожка</TabsTrigger>
             <TabsTrigger value="measurements"><ListChecks className="h-4 w-4 mr-1.5" />Замеры</TabsTrigger>
             <TabsTrigger value="photos"><Images className="h-4 w-4 mr-1.5" />Фото</TabsTrigger>
             <TabsTrigger value="settings"><SettingsIcon className="h-4 w-4 mr-1.5" />Настройки</TabsTrigger>
@@ -253,6 +255,10 @@ export default function App() {
 
           <TabsContent value="day" forceMount className="data-[state=inactive]:hidden">
             {settings && <DailyPanel settings={settings} />}
+          </TabsContent>
+
+          <TabsContent value="treadmill">
+            <TreadmillBLEPanel />
           </TabsContent>
 
           <TabsContent value="measurements">

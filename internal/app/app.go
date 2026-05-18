@@ -60,6 +60,7 @@ func (a *App) Startup(ctx context.Context) {
 
 	go a.backgroundChecks()
 	go a.folderSyncLoop()
+	go a.initTreadmillBLE()
 }
 
 // OnDomReady is wired to options.App.OnDomReady.

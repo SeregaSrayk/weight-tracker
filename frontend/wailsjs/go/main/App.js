@@ -138,6 +138,26 @@ export function TestNotification() {
   return window['go']['main']['App']['TestNotification']();
 }
 
+export function TreadmillBLEConnect(arg1) {
+  return window['go']['main']['App']['TreadmillBLEConnect'](arg1);
+}
+
+export function TreadmillBLEDisconnect() {
+  return window['go']['main']['App']['TreadmillBLEDisconnect']();
+}
+
+export function TreadmillBLEForget() {
+  return window['go']['main']['App']['TreadmillBLEForget']();
+}
+
+export function TreadmillBLEScan() {
+  return window['go']['main']['App']['TreadmillBLEScan']();
+}
+
+export function TreadmillBLESnapshotNow() {
+  return window['go']['main']['App']['TreadmillBLESnapshotNow']();
+}
+
 export function UpdateMeasurement(arg1, arg2) {
   return window['go']['main']['App']['UpdateMeasurement'](arg1, arg2);
 }

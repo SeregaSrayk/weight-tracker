@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Flame, Footprints, Play, Square, Trash2, Plus, Gauge } from 'lucide-react'
+import { Flame, Footprints, Gauge, Play, Square, Trash2, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -27,10 +27,8 @@ import {
   StopTreadmill,
   UpdateTreadmillSpeed,
 } from '../../wailsjs/go/main/App'
+import { EventsOn } from '../../wailsjs/runtime/runtime'
 import type { models } from '../../wailsjs/go/models'
-
-const SPEED_STORAGE_KEY = 'weight-tracker.lastSpeedKmh'
-const DEFAULT_SPEED = 5.0
 
 function fmtSeconds(total: number): string {
   if (total < 0) total = 0
@@ -50,9 +48,13 @@ type Props = {
   settings: models.Settings
 }
 
+const SPEED_STORAGE_KEY = 'weight-tracker.lastSpeedKmh'
+const DEFAULT_SPEED = 5.0
+
 export function DailyPanel({ settings }: Props) {
   const { toast } = useToast()
   const confirm = useConfirm()
+  const manualMode = (settings.treadmillTrackingMode || 'auto') === 'manual'
   const [date, setDate] = useState<number>(() => todayUnix())
   const [log, setLog] = useState<models.DailyLog | null>(null)
   const [sessions, setSessions] = useState<models.TreadmillSession[]>([])
@@ -60,15 +62,20 @@ export function DailyPanel({ settings }: Props) {
   const [now, setNow] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [caloriesInput, setCaloriesInput] = useState<string>('')
   const [savingCalories, setSavingCalories] = useState(false)
+  const [latestWeight, setLatestWeight] = useState<number | null>(null)
   const [speedInput, setSpeedInput] = useState<string>(() => {
     const saved = localStorage.getItem(SPEED_STORAGE_KEY)
     return saved ?? String(DEFAULT_SPEED)
   })
-  const [latestWeight, setLatestWeight] = useState<number | null>(null)
   const caloriesTimer = useRef<number | null>(null)
   const speedTimer = useRef<number | null>(null)
 
   const isToday = date === todayUnix()
+
+  const speedNum = useMemo(() => {
+    const v = parseFloat(speedInput.replace(',', '.'))
+    return isFinite(v) && v > 0 ? v : 0
+  }, [speedInput])
 
   const reload = useCallback(async () => {
     const [dl, ss, act, ms] = await Promise.all([
@@ -82,9 +89,6 @@ export function DailyPanel({ settings }: Props) {
     const live = act && act.id ? act : null
     setActive(live)
     setCaloriesInput(dl.calories > 0 ? String(dl.calories) : '')
-    if (live && live.speedKmh > 0) {
-      setSpeedInput(String(live.speedKmh))
-    }
     if (ms.length > 0) {
       const sorted = [...ms].sort((a, b) => a.date - b.date)
       setLatestWeight(sorted[sorted.length - 1].weight)
@@ -95,6 +99,15 @@ export function DailyPanel({ settings }: Props) {
 
   useEffect(() => {
     void reload()
+  }, [reload])
+
+  // Auto-record from BLE creates/updates/closes sessions outside this
+  // component — refresh whenever the backend tells us "treadmill_sessions
+  // changed".
+  useEffect(() => {
+    return EventsOn('measurements:changed', () => {
+      void reload()
+    })
   }, [reload])
 
   useEffect(() => {
@@ -115,22 +128,18 @@ export function DailyPanel({ settings }: Props) {
 
   const activeElapsed = active ? Math.max(0, now - active.startAt) : 0
 
-  const speedNum = useMemo(() => {
-    const v = parseFloat(speedInput.replace(',', '.'))
-    return isFinite(v) && v > 0 ? v : 0
-  }, [speedInput])
-
   const dayBurnedKcal = useMemo(() => {
     let total = 0
     for (const s of sessions) {
-      if (s.active) {
-        total += caloriesFromTreadmill(speedNum, activeElapsed, latestWeight)
-      } else {
-        total += caloriesFromTreadmill(s.speedKmh, s.seconds, latestWeight)
-      }
+      const sec = s.active ? activeElapsed : s.seconds
+      // In manual mode the active session's speed in DB lags behind the
+      // user's input (debounced); use the live speedNum so the burn rate
+      // updates as soon as the user types a new speed.
+      const speed = s.active && manualMode ? speedNum : s.speedKmh
+      total += caloriesFromTreadmill(speed, sec, latestWeight)
     }
     return total
-  }, [sessions, activeElapsed, speedNum, latestWeight])
+  }, [sessions, activeElapsed, latestWeight, manualMode, speedNum])
 
   const liveBurnRate = useMemo(() => {
     return caloriesFromTreadmill(speedNum, 60, latestWeight)
@@ -269,11 +278,17 @@ export function DailyPanel({ settings }: Props) {
               Беговая дорожка
             </CardTitle>
             <CardDescription>
-              {active
-                ? 'Идёт сессия — нажми «Стоп», когда закончишь'
+              {manualMode
+                ? active && active.date === date
+                  ? 'Идёт сессия — нажми «Стоп», когда закончишь'
+                  : isToday
+                  ? 'Нажми «Старт» перед заходом на дорожку'
+                  : `Сессии за ${fmtDate(date)}`
+                : active && active.date === date
+                ? 'Идёт автозапись через Bluetooth'
                 : isToday
-                ? 'Нажми «Старт» перед заходом на дорожку'
-                : 'Запуск таймера доступен только для сегодняшней даты'}
+                ? 'Запустите дорожку — приложение запишет тренировку само'
+                : `Сессии за ${fmtDate(date)}`}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -311,35 +326,63 @@ export function DailyPanel({ settings }: Props) {
               </div>
             </div>
 
-            <div className="flex items-end gap-2">
-              <div className="flex-1 space-y-1">
-                <label className="text-xs text-muted-foreground flex items-center gap-1">
-                  <Gauge className="h-3.5 w-3.5" />
-                  Скорость, км/ч
-                </label>
-                <Input
-                  type="text"
-                  inputMode="decimal"
-                  value={speedInput}
-                  onChange={(e) => handleSpeedChange(e.target.value)}
-                  placeholder="5.0"
-                />
-              </div>
-              <div className="grid grid-cols-3 gap-1">
-                {[3, 5, 6].map((v) => (
-                  <Button
-                    key={v}
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="px-2"
-                    onClick={() => handleSpeedChange(String(v))}
-                  >
-                    {v}
+            {manualMode && (
+              <>
+                <div className="flex items-end gap-2">
+                  <div className="flex-1 space-y-1">
+                    <label className="text-xs text-muted-foreground flex items-center gap-1">
+                      <Gauge className="h-3.5 w-3.5" />
+                      Скорость, км/ч
+                    </label>
+                    <Input
+                      type="text"
+                      inputMode="decimal"
+                      value={speedInput}
+                      onChange={(e) => handleSpeedChange(e.target.value)}
+                      placeholder="5.0"
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {[3, 5, 6].map((v) => (
+                      <Button
+                        key={v}
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="px-2"
+                        onClick={() => handleSpeedChange(String(v))}
+                      >
+                        {v}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+
+                {active && active.date === date && latestWeight && speedNum > 0 && (
+                  <div className="text-xs text-muted-foreground text-center">
+                    сжигание сейчас: ~{liveBurnRate.toFixed(1)} ккал/мин
+                  </div>
+                )}
+
+                {active && active.date === date ? (
+                  <Button onClick={handleStop} variant="destructive" size="lg" className="w-full">
+                    <Square className="h-5 w-5" />
+                    Стоп ({fmtSeconds(activeElapsed)})
                   </Button>
-                ))}
-              </div>
-            </div>
+                ) : (
+                  <Button onClick={handleStart} size="lg" className="w-full" disabled={!isToday || speedNum <= 0}>
+                    <Play className="h-5 w-5" />
+                    Старт
+                  </Button>
+                )}
+
+                {active && active.date !== date && (
+                  <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+                    Идёт сессия от {fmtDate(active.date)} ({fmtSeconds(activeElapsed)}). Останови её, чтобы запустить новую.
+                  </div>
+                )}
+              </>
+            )}
 
             {!latestWeight && (
               <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-muted-foreground">
@@ -347,38 +390,13 @@ export function DailyPanel({ settings }: Props) {
               </div>
             )}
 
-            {active && active.date === date && latestWeight && speedNum > 0 && (
-              <div className="text-xs text-muted-foreground text-center">
-                сжигание сейчас: ~{liveBurnRate.toFixed(1)} ккал/мин
-              </div>
-            )}
-
-            {active ? (
-              <Button onClick={handleStop} variant="destructive" size="lg" className="w-full">
-                <Square className="h-5 w-5" />
-                Стоп ({fmtSeconds(activeElapsed)})
-              </Button>
-            ) : (
-              <Button onClick={handleStart} size="lg" className="w-full" disabled={!isToday || speedNum <= 0}>
-                <Play className="h-5 w-5" />
-                Старт
-              </Button>
-            )}
-
-            {showActiveOtherDay && (
-              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
-                Идёт сессия от {fmtDate(active!.date)} ({fmtSeconds(activeElapsed)}). Останови её, чтобы запустить новую.
-              </div>
-            )}
-
-            {sessions.length > 0 && (
+            {sessions.length > 0 ? (
               <div className="space-y-1.5">
                 <div className="text-sm font-medium text-muted-foreground">Сессии за день</div>
                 <ul className="divide-y rounded-md border">
                   {sessions.map((s) => {
                     const sec = s.active ? activeElapsed : s.seconds
-                    const speed = s.active ? speedNum : s.speedKmh
-                    const kcal = caloriesFromTreadmill(speed, sec, latestWeight)
+                    const kcal = caloriesFromTreadmill(s.speedKmh, sec, latestWeight)
                     return (
                       <li key={s.id} className="flex items-center gap-3 px-3 py-2 text-sm">
                         <span className="tabular-nums shrink-0">
@@ -389,8 +407,13 @@ export function DailyPanel({ settings }: Props) {
                           {s.active && ' (идёт)'}
                         </span>
                         <span className="text-muted-foreground tabular-nums shrink-0">
-                          {speed > 0 ? speed.toFixed(1) + ' км/ч' : '—'}
+                          {s.speedKmh > 0 ? s.speedKmh.toFixed(1) + ' км/ч' : '—'}
                         </span>
+                        {s.distanceM > 0 && (
+                          <span className="text-muted-foreground tabular-nums shrink-0">
+                            {s.distanceM < 1000 ? `${s.distanceM} м` : `${(s.distanceM / 1000).toFixed(2)} км`}
+                          </span>
+                        )}
                         <span className="ml-auto text-orange-500/80 tabular-nums shrink-0">
                           {fmtKcal(kcal)}
                         </span>
@@ -408,6 +431,10 @@ export function DailyPanel({ settings }: Props) {
                     )
                   })}
                 </ul>
+              </div>
+            ) : (
+              <div className="text-sm text-muted-foreground text-center py-3">
+                Сессий за {fmtDate(date)} пока нет
               </div>
             )}
           </CardContent>
