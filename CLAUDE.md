@@ -1,0 +1,180 @@
+# Weight Tracker — context for Claude
+
+Desktop app для трекинга похудения: вес, фото, графики, цель. Исходная спецификация — `docs/tz.txt`.
+
+## Tech stack
+
+- **Backend**: Go 1.25+, Wails v2.12 (`github.com/wailsapp/wails/v2`)
+- **Database**: SQLite через `modernc.org/sqlite` (чистый Go, **без CGO** — это намеренно, чтобы exe собирался без MinGW и был самодостаточным)
+- **Frontend**: React 18 + TypeScript 5, Vite 6
+- **UI**: Tailwind CSS 3 + shadcn/ui-подобные компоненты (написаны вручную в `frontend/src/components/ui/`), Recharts, lucide-react, react-day-picker
+- **System tray**: `fyne.io/systray` (pure Go на Windows)
+- **Notifications**: `git.sr.ht/~jackmordaunt/go-toast/v2` (Windows toasts)
+
+## Layout
+
+Структура повторяет [golang-standards/project-layout](https://github.com/golang-standards/project-layout),
+насколько это совместимо с Wails. `main.go` остаётся в корне — этого требует
+`//go:embed all:frontend/dist` (embed запрещает `..` в паттернах). Вся бизнес-логика
+вынесена в `internal/`.
+
+```
+weight-tracker/
+├── main.go                   entry point: //go:embed frontend/dist + icon, shim *App {*app.App}
+├── go.mod, go.sum, wails.json
+├── internal/
+│   ├── app/                  *app.App: вся логика и Wails-методы (Startup/OnDomReady/...)
+│   ├── autostart/            registry HKCU\...\Run (Windows-only)
+│   ├── backup/               копия БД + фото в выбранную папку
+│   ├── csvexport/            экспорт в CSV (имя без коллизии со stdlib encoding/csv)
+│   ├── db/                   SQLite: схема, миграции, все запросы (db.go + daily.go)
+│   ├── foldersync/           авто-синк через папку iCloud / Google Drive
+│   ├── models/               типы (Measurement, Goal, Settings, ...)
+│   ├── notify/               обёртка над go-toast/v2
+│   ├── paths/                %APPDATA%/WeightTracker/{db, photos/}
+│   ├── photos/               сохранение/удаление фото + HTTP handler /photos/<name>
+│   └── tray/                 systray.Run + меню Открыть/Выход
+├── frontend/
+│   ├── src/
+│   │   ├── App.tsx                  главный layout, Tabs, Dialogs
+│   │   ├── main.tsx                 root render
+│   │   ├── style.css                Tailwind directives + CSS vars темы
+│   │   ├── components/              feature-компоненты
+│   │   │   ├── ui/                  shadcn-style примитивы
+│   │   │   ├── MeasurementForm.tsx, MeasurementsTable.tsx, WeightChart.tsx,
+│   │   │   ├── PhotosGallery.tsx, GoalCard.tsx, GoalDialog.tsx,
+│   │   │   ├── DailyPanel.tsx, DailyCharts.tsx, SettingsPanel.tsx
+│   │   ├── lib/                     format, stats, theme, utils, calories, streak
+│   │   ├── hooks/use-toast.ts, use-confirm.tsx
+│   │   └── wailsjs/                 СГЕНЕРИРОВАНО, не редактировать вручную
+│   ├── public/                      статика, попадает в dist/ как есть
+│   ├── package.json, tailwind.config.js, vite.config.ts, tsconfig.json
+├── build/
+│   ├── windows/icon.ico             используется Wails и `//go:embed` в main.go
+│   └── bin/weight-tracker.exe        результат `wails build`
+└── docs/
+    └── tz.txt                       исходное ТЗ
+```
+
+### Зачем shim `main.App { *app.App }`
+
+Wails namespace для биндингов = имя Go-пакета, в котором живёт связанный тип.
+Если бы `App` сидел прямо в `internal/app`, фронт ловил бы биндинги в
+`wailsjs/go/app/App` и `window.go.app.App.X()`. Чтобы оставить namespace `main`
+(и не тащить переименования по фронту), `main.go` объявляет shim-тип
+`type App struct { *app.App }` — методы промоутятся через embedding, reflection
+видит тип в пакете `main`, фронт продолжает импортировать
+`wailsjs/go/main/App`.
+
+## Команды
+
+Из корня проекта:
+
+```powershell
+# Полная сборка exe (frontend + backend)
+wails build
+
+# Дев-режим (hot reload фронта, авто-перегенерация биндингов)
+wails dev
+
+# Перегенерировать TS-биндинги после изменения публичных методов *App или типов
+wails generate module
+```
+
+Из `frontend/`:
+
+```bash
+npm install        # после изменения package.json
+npm run build      # только фронт (tsc + vite build)
+```
+
+`go build ./...` без `wails build` тоже работает, но без шага сборки фронта — пустой `frontend/dist/` приведёт к падению на `//go:embed all:frontend/dist`.
+
+## Где данные
+
+- **БД и фото — НЕ рядом с exe**, а в `%APPDATA%/WeightTracker/`:
+  - `weightcounter.db` — SQLite (WAL mode, foreign_keys ON)
+  - `photos/<12-hex>.<ext>` — оригиналы фото с рандомными именами
+- Это позволяет копировать exe куда угодно без потери данных. Кнопка «Открыть в проводнике» в настройках открывает эту папку.
+
+## Схема БД
+
+```sql
+measurements          -- основная таблица
+  id, date(unix sec), weight(kg), note, photo_path(LEGACY, не используется), created_at
+
+measurement_photos    -- many-to-many фото к замеру (FK ON DELETE CASCADE)
+  id, measurement_id, photo_path, sort_order
+
+goal                  -- ровно одна строка (id=1)
+  start_weight, target_weight, start_date, target_date, updated_at
+
+settings              -- key/value
+  key, value          -- bool сериализуется как "0"/"1", числа как строки
+
+daily_logs            -- запись на день: калории и сумма секунд дорожки
+  date(unix sec, локальный полдень), calories, treadmill_seconds, updated_at
+
+treadmill_sessions    -- отдельные сессии беговой дорожки
+  id, date, start_at, end_at(NULL = активная), seconds, speed_kmh
+```
+
+**Миграции** (в `internal/db.Open`): старый `measurements.photo_path` копируется в
+`measurement_photos` через `INSERT ... NOT EXISTS` (идемпотентно), плюс
+`addColumnIfMissing` добавляет `speed_kmh` в `treadmill_sessions`.
+
+## Wails-специфика
+
+- `//go:embed all:frontend/dist` в `main.go` — встраивает фронт целиком. **Префикс `all:`** важен (включает скрытые файлы). Embed-паттерн не допускает `..`, поэтому файл с директивой обязан быть в корне.
+- `//go:embed build/windows/icon.ico` тоже в `main.go` — байты передаются в `tray.Start(iconBytes, ...)`.
+- `AssetServer.Handler = photos.Handler` — обслуживает `/photos/<rel>` напрямую с диска. Всё остальное идёт из embedded `frontend/dist`. Так фронт может делать `<img src="/photos/abc.jpg" />` без base64.
+- Все экспортируемые методы на `*app.App` (промоутятся в `*main.App`) автоматически становятся доступны во фронте через `frontend/wailsjs/go/main/App`. Аргументы и возвращаемые значения — через JSON.
+- `OnBeforeClose` возвращает `bool`: `true` = блокирует закрытие. Используется для «свернуть в трей вместо выхода».
+- `OnDomReady` — фронт загрузился. Тут прячем окно если стартовали с `--minimized`.
+
+## Tray и autostart
+
+- Трей запускается ДО `wails.Run` в горутине. `getCtx` lazy — `app.ctx` появляется в `Startup`. Меню «Открыть» вызывает `runtime.WindowShow` + `WindowUnminimise`.
+- «Выход» в трее ставит `app.actuallyQuitting=true` и зовёт `runtime.Quit`. Без этого флага `OnBeforeClose` снова бы спрятал окно.
+- Autostart НЕ хранится в нашей БД — источник истины это registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\WeightTracker`. `App.GetSettings` читает реестр (`autostart.Enabled()`); `App.UpdateSettings` пишет (`autostart.Set(bool)`) + БД.
+- Запись в реестре имеет вид `"<exe>" --minimized`. Принимаются также `--minimize`, `--tray` (см. `main.go`).
+
+## Frontend-конвенции
+
+- Алиас `@/` → `frontend/src/`. Использовать в импортах: `import { Button } from '@/components/ui/button'`.
+- Тема: класс `dark` на `<html>`. CSS-переменные `--background`, `--foreground` и т.д. в `style.css`. `lib/theme.ts` применяет тему по настройке (`light`/`dark`/`system`).
+- Русский UI. Даты форматируются через `date-fns/locale/ru` в `lib/format.ts`.
+- Дата хранится как unix seconds. `unixFromDate(d)` снэпит на локальный полдень — чтобы избежать ухода даты при разнице часовых поясов.
+- DatePicker во всех формах: `@/components/ui/date-picker` (popover + calendar на react-day-picker v9).
+- Фото в JSX: ``<img src={`/photos/${m.photoPaths[0]}`} />``. На время сборки/дев-режима путь работает одинаково — Wails AssetServer обслуживает.
+- Toast (внутриприложенческий, не Win-toast): `useToast()` хук, `<Toaster />` в `App.tsx`.
+- Типы из Go импортируются как `import type { models } from '../wailsjs/go/models'`, дальше `models.Measurement`, `models.Settings` и т.д. Методы App — `from '../wailsjs/go/main/App'`.
+
+## Settings
+
+Источники настроек:
+
+| Поле               | Где хранится                                | Default      |
+|--------------------|---------------------------------------------|--------------|
+| theme              | settings table                              | "system"     |
+| reminderDays       | settings table (0 = выкл)                   | 14           |
+| backupDir          | settings table                              | ""           |
+| autoBackupDays     | settings table (0 = выкл)                   | 7            |
+| closeToTray        | settings table (bool как "0"/"1")           | true         |
+| autostart          | **Windows registry**, не в БД               | false        |
+| sex, heightCm, birthYear | settings table                        | "", 0, 0     |
+| syncFolder, syncEnabled, syncIntervalSeconds | settings table          | "", false, 30 |
+| lastReminderAt, lastBackupAt, lastFolderSyncAt | settings table (unix) | 0            |
+
+Background-задачи (`backgroundChecks`): через 2 сек после старта проверяет, не пора ли напомнить или сделать авто-бэкап. `folderSyncLoop` параллельно пуллит папку синка.
+
+## Гочи / на что не наступать
+
+1. **Не редактировать `frontend/wailsjs/`** — это сгенерированное. Меняешь Go-методы → `wails generate module`.
+2. **`go build` падает на `//go:embed`**, если `frontend/dist/` пустой. Сначала `npm run build` (или сразу `wails build`).
+3. **Регистр в Wails**: только экспортируемые методы (`Foo`, не `foo`) видны фронту.
+4. **Photos cleanup**: при удалении замера сначала вытащить пути фото из БД (`db.DeleteMeasurement` возвращает их), потом удалить файлы с диска (`photos.Delete`). См. `App.DeleteMeasurement` в `internal/app/app.go`.
+5. **fyne.io/systray на Windows**: pure-Go, CGO не нужен. На macOS/Linux потребовался бы — нам не критично.
+6. **modernc.org/sqlite vs mattn/go-sqlite3**: используем первый, чтобы не тащить CGO. DSN через query-параметры: `?_pragma=journal_mode(WAL)`.
+7. **photos.Handler пути**: имя фото — 12 hex байт + расширение, не содержит слешей. Хендлер режет любые пути с `..`, `/`, `\` — это умышленная защита.
+8. **Shim `main.App`**: добавлять новые методы для фронта нужно на `*app.App` в `internal/app/`, они автоматически промоутятся в `main.App` через embedding. Не нужно дублировать вручную в `main.go`.

@@ -1,0 +1,41 @@
+# Build artefacts
+/build/bin/
+/frontend/dist/
+/frontend/node_modules/
+node_modules/
+/frontend/package.json.md5
+
+# IDE / editor
+/.idea/
+/.vscode/
+*.iml
+
+# Claude Code session state
+/.claude/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Local DB if exe ever launched from repo dir
+weightcounter.db
+weightcounter.db-shm
+weightcounter.db-wal
+*.log
+
+# Local scratch / test data
+weight.json
+/photos/
+
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Tooling temp
+/tmp/
+
