@@ -21,7 +21,7 @@ func Run(destDir string) (string, error) {
 	}
 
 	stamp := time.Now().Format("20060102-150405")
-	target := filepath.Join(destDir, "weightcounter-backup-"+stamp)
+	target := filepath.Join(destDir, "weight-tracker-backup-"+stamp)
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		return "", err
 	}

@@ -79,7 +79,7 @@ wails generate module
 
 `%APPDATA%\WeightTracker\`:
 
-- `weightcounter.db` — SQLite (WAL mode, foreign_keys ON)
+- `weight-tracker.db` — SQLite (WAL mode, foreign_keys ON)
 - `photos\<12-hex>.<ext>` — оригиналы фото с рандомными именами
 
 `.exe` можно копировать куда угодно — данные не пропадут. Кнопка «Открыть в проводнике» в настройках откроет эту папку.

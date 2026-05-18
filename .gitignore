@@ -18,9 +18,9 @@ Thumbs.db
 .DS_Store
 
 # Local DB if exe ever launched from repo dir
-weightcounter.db
-weightcounter.db-shm
-weightcounter.db-wal
+weight-tracker.db
+weight-tracker.db-shm
+weight-tracker.db-wal
 *.log
 
 # Local scratch / test data

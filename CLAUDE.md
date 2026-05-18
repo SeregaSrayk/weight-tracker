@@ -93,7 +93,7 @@ npm run build      # только фронт (tsc + vite build)
 ## Где данные
 
 - **БД и фото — НЕ рядом с exe**, а в `%APPDATA%/WeightTracker/`:
-  - `weightcounter.db` — SQLite (WAL mode, foreign_keys ON)
+  - `weight-tracker.db` — SQLite (WAL mode, foreign_keys ON)
   - `photos/<12-hex>.<ext>` — оригиналы фото с рандомными именами
 - Это позволяет копировать exe куда угодно без потери данных. Кнопка «Открыть в проводнике» в настройках открывает эту папку.
 

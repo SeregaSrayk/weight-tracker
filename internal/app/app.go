@@ -265,7 +265,7 @@ func (a *App) ExportCSV() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defaultName := "weightcounter-" + time.Now().Format("2006-01-02") + ".csv"
+	defaultName := "weight-tracker-" + time.Now().Format("2006-01-02") + ".csv"
 	target, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 		Title:           "Сохранить CSV",
 		DefaultFilename: defaultName,

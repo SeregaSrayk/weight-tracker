@@ -39,5 +39,5 @@ func DBPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "weightcounter.db"), nil
+	return filepath.Join(base, "weight-tracker.db"), nil
 }
